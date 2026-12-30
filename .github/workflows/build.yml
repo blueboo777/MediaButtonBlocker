@@ -21,10 +21,15 @@ jobs:
         run: |
           cat > ../change.patch <<'END_OF_PATCH'
           diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-          index ba2fc97..795b513 100644
+          index ba2fc97..25e44de 100644
           --- a/app/build.gradle.kts
           +++ b/app/build.gradle.kts
-          @@ -13,5 +13,5 @@ android {
+          @@ -9,9 +9,9 @@ android {
+
+               defaultConfig {
+          -        applicationId = "com.julia.mediabuttonblocker"
+          +        applicationId = "com.julia.mediabuttonblocker.macrodroid"
+                   minSdk = 24
                    targetSdk = 34
                    versionCode = 14
           -        versionName = "1.13"
@@ -32,7 +37,7 @@ jobs:
 
                    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
           diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-          index 1006c54..d04b57e 100644
+          index 1006c54..94cc8c4 100644
           --- a/app/src/main/AndroidManifest.xml
           +++ b/app/src/main/AndroidManifest.xml
           @@ -9,8 +9,4 @@
@@ -44,21 +49,31 @@ jobs:
           -    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
                <!-- Lets us ask the user (via the standard system dialog) to exempt this app
                     from Doze / app-standby restrictions, so the foreground service keeps
-          @@ -44,4 +40,14 @@
+          @@ -44,17 +40,13 @@
                        android:foregroundServiceType="mediaPlayback" />
 
+          -        <!-- v1.13: Empty NotificationListenerService used solely as the
+          -             ComponentName argument to MediaSessionManager.addOnActiveSessionsChangedListener.
+          -             The user enables it once from Settings > Apps > Special app access >
+          -             Notification access; we never read or post notifications. -->
+          -        <service
+          -            android:name=".MediaSessionsNotificationListener"
+          -            android:exported="true"
+          -            android:label="@string/app_name"
+          -            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
           +        <!-- Lets automation apps such as MacroDroid switch blocking on and off. -->
           +        <receiver
           +            android:name=".AutomationReceiver"
           +            android:exported="true">
-          +            <intent-filter>
+                       <intent-filter>
+          -                <action android:name="android.service.notification.NotificationListenerService" />
           +                <action android:name="com.julia.mediabuttonblocker.action.ENABLE" />
           +                <action android:name="com.julia.mediabuttonblocker.action.DISABLE" />
-          +            </intent-filter>
+                       </intent-filter>
+          -        </service>
           +        </receiver>
-          +
-                   <!-- v1.13: Empty NotificationListenerService used solely as the
-                        ComponentName argument to MediaSessionManager.addOnActiveSessionsChangedListener.
+
+                   <!-- MediaButtonReceiver is required so the framework can deliver media-button
           diff --git a/app/src/main/java/com/julia/mediabuttonblocker/AutomationReceiver.kt b/app/src/main/java/com/julia/mediabuttonblocker/AutomationReceiver.kt
           new file mode 100644
           index 0000000..27b7653
@@ -89,7 +104,7 @@ jobs:
           +    }
           +}
           diff --git a/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt b/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt
-          index d961882..4c50738 100644
+          index d961882..a3d4203 100644
           --- a/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt
           +++ b/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt
           @@ -43,5 +43,4 @@ import androidx.compose.material3.TopAppBarDefaults
@@ -116,6 +131,18 @@ jobs:
           +                enabled = BlockerPrefs.isEnabled(context)
                            batteryOptimized = !BatterySaverHelper.isIgnoringBatteryOptimizations(context)
                            powerSaveOn = BatterySaverHelper.isPowerSaveMode(context)
+          @@ -234,11 +227,4 @@ private fun BlockerScreen(
+                           PowerSaveBanner()
+                       }
+          -            if (!notificationAccessGranted) {
+          -                NotificationAccessBanner(
+          -                    onOpenSettingsClick = {
+          -                        NotificationAccessHelper.openSettings(context)
+          -                    },
+          -                )
+          -            }
+                       ToggleCard(enabled = enabled, onCheckedChange = {
+                           enabled = it
           END_OF_PATCH
           git apply --verbose ../change.patch
 
