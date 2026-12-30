@@ -1,0 +1,139 @@
+name: Build Media Button Blocker
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the reviewed v1.13 source
+        run: |
+          git clone https://github.com/JKPR0D/media-button-blocker app-src
+          git -C app-src checkout db68c5f933c898bde5a8cba15bad90fe8f4688e8
+
+      - name: Add MacroDroid support
+        working-directory: app-src
+        run: |
+          cat > ../change.patch <<'END_OF_PATCH'
+          diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+          index ba2fc97..795b513 100644
+          --- a/app/build.gradle.kts
+          +++ b/app/build.gradle.kts
+          @@ -13,5 +13,5 @@ android {
+                   targetSdk = 34
+                   versionCode = 14
+          -        versionName = "1.13"
+          +        versionName = "1.13-macrodroid"
+
+                   testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+          diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+          index 1006c54..d04b57e 100644
+          --- a/app/src/main/AndroidManifest.xml
+          +++ b/app/src/main/AndroidManifest.xml
+          @@ -9,8 +9,4 @@
+               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+               <uses-permission android:name="android.permission.WAKE_LOCK" />
+          -    <!-- For the in-app updater: hit the GitHub releases API and download the new APK. -->
+          -    <uses-permission android:name="android.permission.INTERNET" />
+          -    <!-- Lets us launch the system installer for the downloaded APK. -->
+          -    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+               <!-- Lets us ask the user (via the standard system dialog) to exempt this app
+                    from Doze / app-standby restrictions, so the foreground service keeps
+          @@ -44,4 +40,14 @@
+                       android:foregroundServiceType="mediaPlayback" />
+
+          +        <!-- Lets automation apps such as MacroDroid switch blocking on and off. -->
+          +        <receiver
+          +            android:name=".AutomationReceiver"
+          +            android:exported="true">
+          +            <intent-filter>
+          +                <action android:name="com.julia.mediabuttonblocker.action.ENABLE" />
+          +                <action android:name="com.julia.mediabuttonblocker.action.DISABLE" />
+          +            </intent-filter>
+          +        </receiver>
+          +
+                   <!-- v1.13: Empty NotificationListenerService used solely as the
+                        ComponentName argument to MediaSessionManager.addOnActiveSessionsChangedListener.
+          diff --git a/app/src/main/java/com/julia/mediabuttonblocker/AutomationReceiver.kt b/app/src/main/java/com/julia/mediabuttonblocker/AutomationReceiver.kt
+          new file mode 100644
+          index 0000000..27b7653
+          --- /dev/null
+          +++ b/app/src/main/java/com/julia/mediabuttonblocker/AutomationReceiver.kt
+          @@ -0,0 +1,23 @@
+          +package com.julia.mediabuttonblocker
+          +
+          +import android.content.BroadcastReceiver
+          +import android.content.Context
+          +import android.content.Intent
+          +import android.util.Log
+          +
+          +/** Switches blocking on or off when an automation app sends a broadcast. */
+          +class AutomationReceiver : BroadcastReceiver() {
+          +    override fun onReceive(context: Context, intent: Intent) {
+          +        when (intent.action) {
+          +            "com.julia.mediabuttonblocker.action.ENABLE" ->
+          +                // Android 12+ refuses this unless the app is exempt from battery optimisation.
+          +                runCatching { BlockerService.start(context) }
+          +                    .onSuccess { BlockerPrefs.setEnabled(context, true) }
+          +                    .onFailure { Log.w("AutomationReceiver", "Could not start blocking", it) }
+          +            "com.julia.mediabuttonblocker.action.DISABLE" -> {
+          +                BlockerPrefs.setEnabled(context, false)
+          +                BlockerService.stop(context)
+          +            }
+          +        }
+          +    }
+          +}
+          diff --git a/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt b/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt
+          index d961882..4c50738 100644
+          --- a/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt
+          +++ b/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt
+          @@ -43,5 +43,4 @@ import androidx.compose.material3.TopAppBarDefaults
+           import androidx.compose.runtime.Composable
+           import androidx.compose.runtime.DisposableEffect
+          -import androidx.compose.runtime.LaunchedEffect
+           import androidx.compose.runtime.getValue
+           import androidx.compose.runtime.mutableLongStateOf
+          @@ -118,11 +117,4 @@ private fun BlockerScreen(
+               val context = LocalContext.current
+
+          -    // Once per Activity creation, hit the GitHub releases API and surface the
+          -    // banner if a newer release exists. Network failures silently leave
+          -    // updateInfo == null so the banner stays hidden.
+          -    LaunchedEffect(Unit) {
+          -        updateInfo = UpdateChecker.fetchLatestRelease(BuildConfig.VERSION_NAME)
+          -    }
+          -
+               // Listen for DownloadManager completion so we can hand the APK to the
+               // system installer immediately. Registered as RECEIVER_EXPORTED because
+          @@ -169,4 +161,5 @@ private fun BlockerScreen(
+                   val observer = LifecycleEventObserver { _, event ->
+                       if (event == Lifecycle.Event.ON_RESUME) {
+          +                enabled = BlockerPrefs.isEnabled(context)
+                           batteryOptimized = !BatterySaverHelper.isIgnoringBatteryOptimizations(context)
+                           powerSaveOn = BatterySaverHelper.isPowerSaveMode(context)
+          END_OF_PATCH
+          git apply --verbose ../change.patch
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build the APK
+        working-directory: app-src
+        run: gradle :app:assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-button-blocker-macrodroid
+          path: app-src/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
