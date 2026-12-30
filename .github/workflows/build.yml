@@ -103,6 +103,76 @@ jobs:
           +        }
           +    }
           +}
+          diff --git a/app/src/main/java/com/julia/mediabuttonblocker/BlockerService.kt b/app/src/main/java/com/julia/mediabuttonblocker/BlockerService.kt
+          index 1414d68..68cc191 100644
+          --- a/app/src/main/java/com/julia/mediabuttonblocker/BlockerService.kt
+          +++ b/app/src/main/java/com/julia/mediabuttonblocker/BlockerService.kt
+          @@ -555,5 +555,4 @@ class BlockerService : Service() {
+                   return NotificationCompat.Builder(this, CHANNEL_ID)
+                       .setContentTitle(getString(R.string.notification_title))
+          -            .setContentText(buildDiagnosticLine())
+                       .setSmallIcon(R.drawable.ic_block_notification)
+                       .setContentIntent(openAppIntent)
+          @@ -570,24 +569,4 @@ class BlockerService : Service() {
+               }
+
+          -    /**
+          -     * Diagnostic line shown in the FGS notification text.
+          -     *
+          -     * v1.11: added "свап" (session-swap) counter so the user / dev can confirm the
+          -     * automatic session recreation cycle is firing. Updated only on real semantic
+          -     * events (button block, mode change, session swap) so TalkBack doesn't repeat
+          -     * itself on every 1Hz tick.
+          -     */
+          -    private fun buildDiagnosticLine(): String {
+          -        return getString(
+          -            R.string.notification_diag,
+          -            lastSeenModeForUi,
+          -            modeChangeCount,
+          -            reassertCount,
+          -            sessionSwapCount,
+          -            sessionsChangedCount,
+          -            buttonCount,
+          -        )
+          -    }
+          -
+               private fun updateNotificationContent() {
+                   runCatching {
+          @@ -675,11 +654,14 @@ class BlockerService : Service() {
+                   }
+
+          -        runCatching {
+          -            silencePlayer?.stop()
+          -            silencePlayer?.release()
+          -        }
+          +        // Start the new player before releasing the old one, so there is no gap in which
+          +        // the music app becomes the most recent active player.
+          +        val oldPlayer = silencePlayer
+                   silencePlayer = null
+                   runCatching { startSilentLoop() }
+                       .onFailure { Log.w(TAG, "Failed to restart silent loop", it) }
+          +        runCatching {
+          +            oldPlayer?.stop()
+          +            oldPlayer?.release()
+          +        }
+
+                   // Re-assert our FGS type. With the same NOTIFICATION_ID this updates the
+          @@ -706,5 +688,7 @@ class BlockerService : Service() {
+                   // Playing a tiny silent loop helps the system treat us as a "live" media app so
+                   // headphone media-button events get routed to our session before any other.
+          -        // Volume is forced to 0 so we don't cover real audio.
+          +        // The file itself is pure silence, so it never covers real audio. Volume must stay
+          +        // above 0: Android treats a volume-0 player as inactive and would send the buttons
+          +        // to whichever music app is playing instead of to us.
+                   val attrs = AudioAttributes.Builder()
+                       .setUsage(AudioAttributes.USAGE_MEDIA)
+          @@ -714,5 +698,5 @@ class BlockerService : Service() {
+                       setAudioAttributes(attrs)
+                       isLooping = true
+          -            setVolume(0f, 0f)
+          +            setVolume(1f, 1f)
+                       val afd = resources.openRawResourceFd(R.raw.silence) ?: return@apply
+                       afd.use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
           diff --git a/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt b/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt
           index d961882..a3d4203 100644
           --- a/app/src/main/java/com/julia/mediabuttonblocker/MainActivity.kt
